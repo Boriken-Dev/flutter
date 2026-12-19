@@ -1,0 +1,28 @@
+name: flutter-images
+
+# Started by hand, from this branch: builds the images with this branch's build.yml and tools.
+on:
+  workflow_dispatch:
+    inputs:
+      mirror:
+        description: Commit of Boriken-Dev/flutter to build (short or full)
+        required: true
+      engine:
+        description: Engine hash that commit's bin/internal/engine.version names
+        required: true
+      platforms:
+        description: Comma list of web, linux, windows, windows-arm64
+        default: web,linux,windows
+
+permissions:
+  packages: write
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      mirror: ${{ inputs.mirror }}
+      engine: ${{ inputs.engine }}
+      platforms: ${{ inputs.platforms }}
+      tools_ref: ${{ github.sha }}

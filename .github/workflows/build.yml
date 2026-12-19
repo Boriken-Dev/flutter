@@ -16,9 +16,13 @@ on:
         required: true
         type: string
       platforms:
-        description: Comma list of web, linux, windows
+        description: Comma list of web, linux, windows, windows-arm64 (windows builds both Windows architectures)
         type: string
         default: web,linux,windows
+      tools_ref:
+        description: Branch or commit of this repository whose tools/ and containers/ the jobs build with
+        type: string
+        default: images
 
 permissions:
   packages: write
@@ -32,6 +36,7 @@ jobs:
       short: ${{ steps.plan.outputs.short }}
       unix: ${{ steps.plan.outputs.unix }}
       windows: ${{ steps.plan.outputs.windows }}
+      winarm: ${{ steps.plan.outputs.winarm }}
       platforms: ${{ steps.plan.outputs.platforms }}
     steps:
       - id: plan
@@ -58,11 +63,14 @@ jobs:
           done
           windows=false
           case ",$PLATFORMS," in *",windows,"*) windows=true;; esac
+          winarm=$windows
+          case ",$PLATFORMS," in *",windows-arm64,"*) winarm=true;; esac
           {
             echo "rev=$rev"
             echo "short=${rev:0:10}"
             echo "unix=$unix"
             echo "windows=$windows"
+            echo "winarm=$winarm"
             echo "platforms=$(echo "$unix" | jq -c '[.[].platform] | unique')"
           } >> "$GITHUB_OUTPUT"
 
@@ -79,7 +87,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: images
+          ref: ${{ inputs.tools_ref }}
       - name: Log in to ghcr.io
         run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Build, check and push
@@ -104,7 +112,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: images
+          ref: ${{ inputs.tools_ref }}
       - name: Docker's storage on D:\
         shell: pwsh
         run: |
@@ -149,6 +157,67 @@ jobs:
             ${{ runner.temp }}/out/version.txt
             ${{ runner.temp }}/out/size.txt
             ${{ runner.temp }}/out/served.log
+
+  windows-arm64:
+    needs: plan
+    if: needs.plan.outputs.winarm == 'true'
+    name: windows arm64 (files only)
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.tools_ref }}
+      - name: Toolchain on the runner
+        shell: pwsh
+        run: |
+          git --version
+          python --version
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
+          & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -all -prerelease -format json | Select-String 'displayName|installationVersion'
+      - name: Build, check and push
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: |
+          python tools/pack_windows_arm64.py `
+            --rev ${{ needs.plan.outputs.rev }} --engine ${{ inputs.engine }} `
+            --tree "$env:RUNNER_TEMP\tree" --out "$env:RUNNER_TEMP\out" --push
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: result-windows-arm64
+          path: |
+            ${{ runner.temp }}/out/version.txt
+            ${{ runner.temp }}/out/size.txt
+            ${{ runner.temp }}/out/served.log
+
+  windows-index:
+    needs: [plan, windows, windows-arm64]
+    if: ${{ !cancelled() && !failure() && (needs.plan.outputs.windows == 'true' || needs.plan.outputs.winarm == 'true') }}
+    name: windows index
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: result-windows-*
+          merge-multiple: true
+      - name: Log in to ghcr.io
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Join the Windows architectures
+        run: |
+          set -euo pipefail
+          name=ghcr.io/boriken-dev/flutter-windows
+          short=${{ needs.plan.outputs.short }}
+          version=$(cat version.txt)
+          parts=()
+          for a in amd64 arm64; do
+            if docker buildx imagetools inspect "$name:$short-$a" >/dev/null 2>&1; then parts+=("$name:$short-$a"); fi
+          done
+          echo "joining: ${parts[*]}"
+          docker buildx imagetools create -t "$name:$short" -t "$name:$version" "${parts[@]}"
+          docker buildx imagetools inspect "$name:$version"
 
   manifest:
     needs: [plan, unix]

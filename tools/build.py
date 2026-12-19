@@ -32,6 +32,8 @@ SMOKE = {
     # the verdict is flutter's exit code.
     "windows": "$ErrorActionPreference = 'Continue'; Set-Location $env:USERPROFILE; flutter create smoke_app | Out-Null; "
                "Set-Location smoke_app; flutter build windows 2>&1 | ForEach-Object { [string]$_ } | Select-Object -Last 8; "
+               "if ($LASTEXITCODE -ne 0) { exit 1 }; "
+               "flutter build web 2>&1 | ForEach-Object { [string]$_ } | Select-Object -Last 8; "
                "if ($LASTEXITCODE -ne 0) { exit 1 }",
 }
 
@@ -142,11 +144,6 @@ def main():
 
     if a.push:
         run(["docker", "push", tag])
-        if win:
-            # One architecture: no index to join, so the final tags are this image.
-            for t in (short, info["frameworkVersion"]):
-                run(["docker", "tag", tag, f"{name}:{t}"])
-                run(["docker", "push", f"{name}:{t}"])
     return 0
 
 
