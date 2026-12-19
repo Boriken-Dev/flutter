@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       platforms:
-        description: Comma list of web, linux, windows, windows-arm64 (windows builds both Windows architectures)
+        description: Comma list of web, linux, windows, windows-cache (the Windows engine cache as files, both architectures)
         type: string
         default: web,linux,windows
       tools_ref:
@@ -36,7 +36,7 @@ jobs:
       short: ${{ steps.plan.outputs.short }}
       unix: ${{ steps.plan.outputs.unix }}
       windows: ${{ steps.plan.outputs.windows }}
-      winarm: ${{ steps.plan.outputs.winarm }}
+      cache: ${{ steps.plan.outputs.cache }}
       platforms: ${{ steps.plan.outputs.platforms }}
     steps:
       - id: plan
@@ -63,14 +63,14 @@ jobs:
           done
           windows=false
           case ",$PLATFORMS," in *",windows,"*) windows=true;; esac
-          winarm=$windows
-          case ",$PLATFORMS," in *",windows-arm64,"*) winarm=true;; esac
+          cache=false
+          case ",$PLATFORMS," in *",windows-cache,"*) cache=true;; esac
           {
             echo "rev=$rev"
             echo "short=${rev:0:10}"
             echo "unix=$unix"
             echo "windows=$windows"
-            echo "winarm=$winarm"
+            echo "cache=$cache"
             echo "platforms=$(echo "$unix" | jq -c '[.[].platform] | unique')"
           } >> "$GITHUB_OUTPUT"
 
@@ -158,11 +158,19 @@ jobs:
             ${{ runner.temp }}/out/size.txt
             ${{ runner.temp }}/out/served.log
 
-  windows-arm64:
+  windows-cache:
     needs: plan
-    if: needs.plan.outputs.winarm == 'true'
-    name: windows arm64 (files only)
-    runs-on: windows-11-arm
+    if: needs.plan.outputs.cache == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            os: windows-2025
+          - arch: arm64
+            os: windows-11-arm
+    name: windows cache ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -174,49 +182,43 @@ jobs:
           git --version
           python --version
           Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
-          & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -all -prerelease -format json | Select-String 'displayName|installationVersion'
       - name: Build, check and push
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_ACTOR: ${{ github.actor }}
         run: |
-          python tools/pack_windows_arm64.py `
+          python tools/pack_windows_cache.py --arch ${{ matrix.arch }} `
             --rev ${{ needs.plan.outputs.rev }} --engine ${{ inputs.engine }} `
             --tree "$env:RUNNER_TEMP\tree" --out "$env:RUNNER_TEMP\out" --push
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: result-windows-arm64
+          name: result-cache-windows-${{ matrix.arch }}
           path: |
             ${{ runner.temp }}/out/version.txt
             ${{ runner.temp }}/out/size.txt
             ${{ runner.temp }}/out/served.log
 
-  windows-index:
-    needs: [plan, windows, windows-arm64]
-    if: ${{ !cancelled() && !failure() && (needs.plan.outputs.windows == 'true' || needs.plan.outputs.winarm == 'true') }}
-    name: windows index
+  windows-cache-index:
+    needs: [plan, windows-cache]
+    if: needs.plan.outputs.cache == 'true'
+    name: windows cache index
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          pattern: result-windows-*
+          pattern: result-cache-windows-*
           merge-multiple: true
       - name: Log in to ghcr.io
         run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Join the Windows architectures
+      - name: Join the architectures
         run: |
           set -euo pipefail
-          name=ghcr.io/boriken-dev/flutter-windows
+          name=ghcr.io/boriken-dev/flutter-cache-windows
           short=${{ needs.plan.outputs.short }}
           version=$(cat version.txt)
-          parts=()
-          for a in amd64 arm64; do
-            if docker buildx imagetools inspect "$name:$short-$a" >/dev/null 2>&1; then parts+=("$name:$short-$a"); fi
-          done
-          echo "joining: ${parts[*]}"
-          docker buildx imagetools create -t "$name:$short" -t "$name:$version" "${parts[@]}"
+          docker buildx imagetools create -t "$name:$short" -t "$name:$version" "$name:$short-amd64" "$name:$short-arm64"
           docker buildx imagetools inspect "$name:$version"
 
   manifest:

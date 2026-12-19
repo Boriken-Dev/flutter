@@ -11,7 +11,7 @@ on:
         description: Engine hash that commit's bin/internal/engine.version names
         required: true
       platforms:
-        description: Comma list of web, linux, windows, windows-arm64
+        description: Comma list of web, linux, windows, windows-cache
         default: web,linux,windows
 
 permissions:

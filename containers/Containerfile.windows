@@ -66,10 +66,10 @@ RUN git -c core.autocrlf=false -c core.longpaths=true clone --quiet --filter=blo
     if ($LASTEXITCODE -ne 0) { exit 1 }
 RUN flutter --version; if ($LASTEXITCODE -ne 0) { exit 1 }; `
     dart --disable-analytics; `
-    flutter config --no-cli-animations --no-analytics --no-enable-android --enable-web --no-enable-linux-desktop `
+    flutter config --no-cli-animations --no-analytics --no-enable-android --no-enable-web --no-enable-linux-desktop `
       --no-enable-fuchsia --no-enable-custom-devices --no-enable-ios --no-enable-macos-desktop --enable-windows-desktop; `
     if ($LASTEXITCODE -ne 0) { exit 1 }; `
-    flutter precache --windows --web; if ($LASTEXITCODE -ne 0) { exit 1 }; `
+    flutter precache --windows; if ($LASTEXITCODE -ne 0) { exit 1 }; `
     $stamp = (Get-Content -Raw \"$env:FLUTTER_ROOT\bin\cache\engine.stamp\").Trim(); `
     $want = (Get-Content -Raw \"$env:FLUTTER_ROOT\bin\internal\engine.version\").Trim(); `
     if ($stamp -ne $want) { Write-Host \"engine.stamp $stamp is not $want\"; exit 1 }; `

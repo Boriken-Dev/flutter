@@ -1,8 +1,8 @@
-"""Build the Flutter engine cache for windows/arm64 on a Windows ARM64 runner and push it as an image of files.
+"""Build the Flutter engine cache of this Windows machine (x64 or ARM64) and push it as an image of files.
 
-Usage: python tools/pack_windows_arm64.py --rev SHA --engine HASH --tree DIR --out DIR [--push]
+Usage: python tools/pack_windows_cache.py --arch amd64|arm64 --rev SHA --engine HASH --tree DIR --out DIR [--push]
 
-Windows containers do not run on ARM64, so this image is made without a container: the framework at the pinned
+Windows containers do not run on ARM64, and a cache needs none, so this image is made without a container: the framework at the pinned
 mirror commit is cloned, `flutter precache --windows --web` fills its bin/cache from the engine release (served from
 --tree, the only address the tool is given), a sample app is built with the storage address set to a dead port, and
 bin/cache becomes the one layer of a Windows-format image (members under `Files/`, the path the x64 image keeps its
@@ -29,7 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = "ghcr.io"
-REPOSITORY = "boriken-dev/flutter-windows"
+REPOSITORY = "boriken-dev/flutter-cache-windows"
 MIRROR = "https://github.com/Boriken-Dev/flutter.git"
 PORT = 8765
 DEAD = "http://127.0.0.1:9"
@@ -94,9 +94,13 @@ def gzip_file(src, dst):
             shutil.copyfileobj(i, z, 1 << 20)
 
 
-def image_config(diff_id, rev, description):
+def flutter_name(arch):
+    return "arm64" if arch == "arm64" else "x64"
+
+
+def image_config(diff_id, rev, description, arch):
     return {
-        "architecture": "arm64",
+        "architecture": arch,
         "os": "windows",
         "config": {"Labels": {
             "org.opencontainers.image.source": "https://github.com/Boriken-Dev/flutter",
@@ -104,7 +108,7 @@ def image_config(diff_id, rev, description):
             "org.opencontainers.image.revision": rev,
         }},
         "rootfs": {"type": "layers", "diff_ids": [f"sha256:{diff_id}"]},
-        "history": [{"created_by": "tools/pack_windows_arm64.py: bin/cache after flutter precache --windows --web", "comment": description}],
+        "history": [{"created_by": "tools/pack_windows_cache.py: bin/cache after flutter precache --windows --web", "comment": description}],
     }
 
 
@@ -176,6 +180,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--rev", required=True, help="the mirror commit, 40 hex")
     ap.add_argument("--engine", required=True)
+    ap.add_argument("--arch", required=True, choices=("amd64", "arm64"), help="the architecture of this runner, as the image names it")
     ap.add_argument("--tree", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--sdk", default="C:\\fl", help="where the framework is cloned (short: Windows paths)")
@@ -183,6 +188,8 @@ def main():
     a = ap.parse_args()
 
     short = a.rev[:10]
+    arch = a.arch
+    flutter_arch = flutter_name(arch)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     log = out / "served.log"
@@ -228,7 +235,7 @@ def main():
         want = (sdk / "bin" / "internal" / "engine.version").read_text().strip()
         if stamp != want or want != a.engine:
             sys.exit(f"pack: engine.stamp {stamp}, engine.version {want}, wanted {a.engine}")
-        for need in ("flutter_web_sdk", "dart-sdk", "artifacts/engine/windows-arm64"):
+        for need in ("flutter_web_sdk", "dart-sdk", f"artifacts/engine/windows-{flutter_arch}"):
             if not (sdk / "bin" / "cache" / need).exists():
                 sys.exit(f"pack: bin/cache has no {need}")
         info = flutter_json(flutter, env)
@@ -260,9 +267,9 @@ def main():
     gzip_file(tar_path, gz_path)
     tar_path.unlink()
     layer_digest = "sha256:" + sha256_file(gz_path)
-    desc = (f"Flutter SDK cache (bin/cache: windows-arm64 engine, Dart SDK, web SDK) from Boriken-Dev/flutter at {short}, "
-            f"engine {a.engine[:12]}; files only, made without a container (Windows containers do not run on ARM64)")
-    config = json.dumps(image_config(diff_id, a.rev, desc), separators=(",", ":"), sort_keys=True).encode()
+    desc = (f"Flutter SDK cache (bin/cache: windows-{flutter_arch} engine, Dart SDK, web SDK) from Boriken-Dev/flutter at {short}, "
+            f"engine {a.engine[:12]}; files only, made without a container")
+    config = json.dumps(image_config(diff_id, a.rev, desc, arch), separators=(",", ":"), sort_keys=True).encode()
     config_digest = "sha256:" + hashlib.sha256(config).hexdigest()
     manifest = json.dumps({
         "schemaVersion": 2, "mediaType": MANIFEST,
@@ -282,7 +289,7 @@ def main():
         cfg_file = out / "config.json"
         cfg_file.write_bytes(config)
         registry.push_blob(config_digest, cfg_file)
-        registry.push_manifest(f"{short}-arm64", manifest)
+        registry.push_manifest(f"{short}-{arch}", manifest)
         print("pack: manifest digest sha256:" + hashlib.sha256(manifest).hexdigest(), flush=True)
     return 0
 

@@ -7,7 +7,8 @@ mirrors. Building from one of them makes no request to Google's storage or to `f
 | --- | --- | --- |
 | `ghcr.io/boriken-dev/flutter-web` | linux/amd64, linux/arm64 | `flutter build web` |
 | `ghcr.io/boriken-dev/flutter-linux` | linux/amd64, linux/arm64 | `flutter build linux` (clang, cmake, ninja, GTK 3) |
-| `ghcr.io/boriken-dev/flutter-windows` | windows/amd64 (Windows Server 2025, 10.0.26100), windows/arm64 | `flutter build windows` (Visual Studio Build Tools); the cache holds the web SDK too |
+| `ghcr.io/boriken-dev/flutter-windows` | windows/amd64 (Windows Server 2025, 10.0.26100) | `flutter build windows` (Visual Studio Build Tools) |
+| `ghcr.io/boriken-dev/flutter-cache-windows` | windows/amd64, windows/arm64 | files only: the cache of a Flutter SDK (`bin/cache`) with the Windows engine, the Dart SDK and the web SDK |
 
 Tags: `:<first 10 characters of the mirror commit>` and `:<Flutter version>` (for example `:3.51.0-1.0.pre-291`),
 each an index over the architectures. `:<commit>-<arch>` is one architecture's image.
@@ -39,11 +40,10 @@ layer that holds their Flutter SDK would stay in the image after a later layer d
 
 The images carry no Rust, Android SDK or browser.
 
-The windows/arm64 entry is a cache image, not a container: Windows containers do not run on ARM64, so `tools/pack_windows_arm64.py` runs
-`flutter precache --windows --web` on a Windows ARM64 runner, builds a sample app with the storage address dead, and pushes
-`bin/cache` as the one layer of a Windows-format image (members under `Files/Users/ContainerUser/sdks/flutter/bin/cache`, the
-x64 image's own path). It holds files only and cannot be started; `build.py oci pull` reads it. `:<commit>` and `:<version>` are an
-index over both Windows images.
+`flutter-cache-windows` is not a container: `tools/pack_windows_cache.py` runs `flutter precache --windows --web` natively on a Windows
+runner of each architecture (Windows containers do not run on ARM64), builds a sample app with the storage address dead, and pushes
+`bin/cache` as the one layer of a Windows-format image, its members under `Files/Users/ContainerUser/sdks/flutter/bin/cache` (the
+path of `flutter-windows`). It cannot be started; `build.py oci pull` reads it. Platform token `windows-cache` builds it.
 
 ## Pins
 
