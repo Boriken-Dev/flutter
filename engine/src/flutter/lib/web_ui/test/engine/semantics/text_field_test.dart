@@ -960,6 +960,137 @@ void testMain() {
       testTextEditing.acceptCommand(const TextInputClearClient(), () {});
     });
 
+    test('A press on another node leaves the focus in the field being edited', () async {
+      testTextEditing.acceptCommand(
+        TextInputSetClient(clientId: 123, configuration: singlelineConfig),
+        () {},
+      );
+      testTextEditing.acceptCommand(const TextInputShow(), () {});
+
+      final tester = SemanticsTester(owner());
+      tester.updateNode(
+        id: 0,
+        children: <SemanticsNodeUpdate>[
+          tester.updateNode(
+            id: 1,
+            flags: const ui.SemanticsFlags(
+              isEnabled: ui.Tristate.isTrue,
+              isTextField: true,
+              isFocused: ui.Tristate.isTrue,
+            ),
+            rect: const ui.Rect.fromLTRB(0, 0, 50, 10),
+          ),
+          tester.updateNode(
+            id: 2,
+            flags: const ui.SemanticsFlags(isButton: true, isFocused: ui.Tristate.isFalse),
+            hasTap: true,
+            hasFocus: true,
+            rect: const ui.Rect.fromLTRB(50, 0, 60, 10),
+          ),
+          tester.updateNode(
+            id: 3,
+            flags: const ui.SemanticsFlags(
+              isEnabled: ui.Tristate.isTrue,
+              isTextField: true,
+              isFocused: ui.Tristate.isFalse,
+            ),
+            rect: const ui.Rect.fromLTRB(0, 10, 50, 20),
+          ),
+        ],
+      );
+      tester.apply();
+      final DomHTMLElement input = tester.getTextField(1).editableElement;
+      final DomElement button = owner().debugSemanticsTree![2]!.element;
+      // The field is focused once the tree is in the document.
+      await Future<void>.delayed(Duration.zero);
+      expect(domDocument.activeElement, input);
+
+      // Sends the events one after another and says whether `mousedown` was held,
+      // that is, whether the browser was kept from moving its focus.
+      bool send(DomElement element, List<String> events) {
+        var held = false;
+        for (final type in events) {
+          final init = <String, Object>{
+            'bubbles': true,
+            'cancelable': true,
+            'isPrimary': true,
+            // A mouse's click is often at whole coordinates, like the one of
+            // assistive technology, which gets the focus.
+            'clientX': 55,
+            'clientY': 5,
+          };
+          final DomEvent event = type.startsWith('pointer') || type == 'contextmenu'
+              ? createDomPointerEvent(type, init)
+              : createDomMouseEvent(type, init);
+          element.dispatchEvent(event);
+          if (type == 'mousedown') {
+            held = event.defaultPrevented;
+          }
+        }
+        return held;
+      }
+
+      // What browsers send for a press. Assistive technology's click has no
+      // `pointerdown` in Firefox.
+      const mouse = <String>['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+      const touch = <String>['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click'];
+      const assistive = <String>['mousedown', 'mouseup', 'click'];
+
+      // The field being edited is the one that listens for presses.
+      void editAgain() {
+        input.focusWithoutScroll();
+        strategy.activate(tester.getTextField(1));
+        expect(strategy.domElement, same(input));
+      }
+
+      for (final press in <List<String>>[mouse, touch]) {
+        expect(send(button, press), isTrue);
+        expect(domDocument.activeElement, input);
+      }
+
+      // With no `pointerdown`, the press is assistive technology's.
+      expect(send(button, assistive), isFalse);
+      expect(domDocument.activeElement, button);
+      editAgain();
+
+      // A press that scrolls, or is held long, sends no `mousedown`, and does
+      // not make a later click a person's press.
+      for (final end in <String>['pointercancel', 'contextmenu']) {
+        send(button, <String>['pointerdown', end]);
+        expect(send(button, assistive), isFalse);
+        expect(domDocument.activeElement, button);
+        editAgain();
+      }
+
+      // A touch can end editing before its `mousedown` comes, which then finds
+      // nobody listening. Neither it nor a held press is remembered for the
+      // next time the field is edited.
+      for (final press in <List<String>>[
+        <String>['pointerdown', 'pointerup'],
+        <String>['pointerdown', 'mousedown'],
+      ]) {
+        send(button, press);
+        strategy.deactivate(tester.getTextField(1));
+        editAgain();
+        if (press.last == 'mousedown') {
+          send(button, <String>['click']);
+        } else {
+          expect(send(button, assistive), isFalse);
+        }
+        expect(domDocument.activeElement, button);
+        editAgain();
+      }
+
+      // Another text field takes the focus as it is pressed.
+      expect(
+        send(tester.getTextField(3).editableElement, <String>['pointerdown', 'mousedown']),
+        isFalse,
+      );
+
+      testTextEditing.acceptCommand(const TextInputClearClient(), () {});
+      expect(send(button, mouse), isFalse);
+    });
+
     test('Does not attach a focused field after the connection is closed', () {
       testTextEditing.acceptCommand(
         TextInputSetClient(clientId: 123, configuration: singlelineConfig),

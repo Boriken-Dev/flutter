@@ -2066,6 +2066,7 @@ extension type DomPointerEvent._(JSObject _) implements DomMouseEvent {
 
   external double? get pointerId;
   external String? get pointerType;
+  external bool? get isPrimary;
   external double? get pressure;
   external double? get tiltX;
   external double? get tiltY;

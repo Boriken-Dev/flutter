@@ -167,6 +167,9 @@ class SemanticsTextEditingStrategy extends DefaultTextEditingStrategy {
     }
     subscriptions.clear();
     removeCompositionEventHandlers(activeDomElement);
+    // A press can end editing before all of its events have come.
+    _pointerDown = null;
+    _heldPress = null;
 
     // The focused field is linked to the autofill form by the `form`
     // attribute. On blur, detach it and leave a synthetic placeholder holding
@@ -207,6 +210,67 @@ class SemanticsTextEditingStrategy extends DefaultTextEditingStrategy {
     );
     addCompositionEventHandlers(activeDomElement);
     preventDefaultForMouseEvents();
+
+    final DomElement? semanticsHost =
+        EnginePlatformDispatcher.instance.viewManager[activeTextField!.viewId]?.dom.semanticsHost;
+    if (semanticsHost != null) {
+      subscriptions.add(
+        DomSubscription(semanticsHost, 'pointerdown', createDomEventListener(_notePointer)),
+      );
+      // A press that scrolls, or is held long, sends no `mousedown`.
+      for (final type in <String>['pointercancel', 'contextmenu']) {
+        subscriptions.add(
+          DomSubscription(semanticsHost, type, createDomEventListener(_forgetPointer)),
+        );
+      }
+      subscriptions.add(
+        DomSubscription(semanticsHost, 'mousedown', createDomEventListener(_holdFocus)),
+      );
+    }
+  }
+
+  /// Where a person's pointer went down, until its `mousedown`.
+  DomEventTarget? _pointerDown;
+
+  void _notePointer(DomEvent event) {
+    // Only the first of several fingers is followed by a `mousedown`.
+    if ((event as DomPointerEvent).isPrimary ?? false) {
+      _pointerDown = event.target;
+    }
+  }
+
+  void _forgetPointer(DomEvent event) {
+    _pointerDown = null;
+  }
+
+  /// Where the last press that left the browser's focus in the field began.
+  DomEventTarget? _heldPress;
+
+  /// Keeps the browser's focus in the field through a press on another node,
+  /// as with semantics off. The focus moving to a button is reported to the
+  /// framework, which then takes its own focus off the field. The framework
+  /// still moves the focus when the press asks for that.
+  void _holdFocus(DomEvent event) {
+    final target = event.target! as DomElement;
+    final isPointerPress = event.target == _pointerDown;
+    _pointerDown = null;
+    // A `mousedown` with no `pointerdown` before it is assistive technology's
+    // (Firefox's sends one so), whose click is to move the focus. Another text
+    // field takes the focus as it is pressed.
+    if (!isPointerPress || target.closest('input, textarea') != null) {
+      _heldPress = null;
+      return;
+    }
+    event.preventDefault();
+    _heldPress = target;
+  }
+
+  /// Whether [click] ends a press that left the focus in a text field, and so
+  /// is not to be taken for assistive technology's, which moves the focus.
+  static bool endsHeldPress(DomEvent click) {
+    final DomEventTarget? held = _instance?._heldPress;
+    _instance?._heldPress = null;
+    return held != null && held == click.target;
   }
 
   @override

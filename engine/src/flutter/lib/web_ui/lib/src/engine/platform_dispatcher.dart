@@ -1637,7 +1637,10 @@ class EnginePlatformDispatcher extends ui.PlatformDispatcher {
 
   void _addNavigationFocusHandler() {
     final DomEventListener navigationFocusListener = createDomEventListener((DomEvent event) {
-      if (!_isLikelyAssistiveTechnologyActivation(event)) {
+      // A mouse's click is often at whole coordinates, like assistive
+      // technology's: one that ends a held press does not move the focus.
+      if (SemanticsTextEditingStrategy.endsHeldPress(event) ||
+          !_isLikelyAssistiveTechnologyActivation(event)) {
         return;
       }
 
