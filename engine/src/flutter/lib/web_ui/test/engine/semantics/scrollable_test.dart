@@ -94,6 +94,52 @@ Future<void> testMain() async {
     semantics().semanticsEnabled = false;
   });
 
+  // A list that is already scrolled when its semantics are built, e.g. when
+  // they come back after a dialog closes, holds only the rows near the viewport.
+  test('scrolls a vertical scrollable that appears already scrolled', () {
+    semantics()
+      ..debugOverrideTimestampFunction(() => _testTime)
+      ..semanticsEnabled = true;
+
+    addTearDown(() {
+      semantics().semanticsEnabled = false;
+    });
+
+    final tester = SemanticsTester(owner());
+    const viewportExtent = 400.0;
+    const rowExtent = 40.0;
+    const scrollOffset = 1000.0;
+
+    tester.updateNode(
+      id: 0,
+      flags: const ui.SemanticsFlags(hasImplicitScrolling: true),
+      hasScrollUp: true,
+      hasScrollDown: true,
+      scrollChildren: 60,
+      scrollIndex: 25,
+      scrollExtentMin: 0,
+      scrollExtentMax: 60 * rowExtent - viewportExtent,
+      scrollPosition: scrollOffset,
+      rect: const ui.Rect.fromLTRB(0, 0, viewportExtent, viewportExtent),
+      children: <SemanticsNodeUpdate>[
+        for (var i = 25; i < 35; i++)
+          tester.updateNode(
+            id: i + 1,
+            hasTap: true,
+            rect: const ui.Rect.fromLTRB(0, 0, viewportExtent, rowExtent),
+            transform: Matrix4.translationValues(0, rowExtent * i - scrollOffset, 0).toFloat64(),
+          ),
+      ],
+    );
+    tester.apply();
+
+    final SemanticsObject list = tester.getSemanticsObject(0);
+    expect(list.element.scrollTop, scrollOffset);
+    expect(list.verticalScrollAdjustment, scrollOffset);
+    // Row 29 (id 30) is painted at viewport y=160..200.
+    expect(domDocument.elementFromPoint(200, 180), tester.getSemanticsObject(30).element);
+  });
+
   // Regression test for https://github.com/flutter/flutter/issues/195469.
   //
   // When a scrollable list shrinks until its content fits the viewport, the

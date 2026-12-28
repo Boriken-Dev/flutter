@@ -151,6 +151,9 @@ class SemanticScrollable extends SemanticRole {
 
     semanticsObject.owner.addOneTimePostUpdateCallback(() {
       if (_canScroll) {
+        // The browser cuts scrollTop to what the content spans, so the content
+        // gets its size first.
+        _updateScrollableState();
         final double? scrollPosition = semanticsObject.scrollPosition;
         assert(scrollPosition != null);
         if (scrollPosition != _domScrollPosition) {
