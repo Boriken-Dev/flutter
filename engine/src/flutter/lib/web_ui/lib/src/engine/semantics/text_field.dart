@@ -71,6 +71,24 @@ class SemanticsTextEditingStrategy extends DefaultTextEditingStrategy {
     this.onAction = onAction;
   }
 
+  /// Applies [config], or keeps it for [activate] while no element is attached.
+  ///
+  /// The connection stays open when the field loses the browser's focus, e.g.
+  /// to the button that reveals a password, so an update can arrive then.
+  @override
+  void applyConfiguration(InputConfiguration config) {
+    if (domElement != null) {
+      super.applyConfiguration(config);
+      // [activate] starts again from this if the element is replaced.
+      inputConfig = inputConfiguration;
+      return;
+    }
+    // An update lists no other autofill fields, so the known group stays.
+    inputConfig = config.autofillGroup == null
+        ? config
+        : config.copyWith(autofillGroup: inputConfig?.autofillGroup);
+  }
+
   /// Attaches the DOM element owned by [textField] to the text editing
   /// strategy.
   ///

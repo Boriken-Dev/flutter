@@ -900,6 +900,66 @@ void testMain() {
       }
     });
 
+    test('Keeps a configuration sent while attached through a loss of focus', () {
+      testTextEditing.acceptCommand(
+        TextInputSetClient(clientId: 123, configuration: singlelineConfig),
+        () {},
+      );
+      testTextEditing.acceptCommand(const TextInputShow(), () {});
+      final SemanticsObject node = createTextFieldSemantics(value: '', isFocused: true);
+      final DomHTMLElement input = (node.semanticRole! as SemanticTextField).editableElement;
+
+      testTextEditing.configuration = InputConfiguration(
+        viewId: kImplicitViewId,
+        inputAction: 'TextInputAction.next',
+        readOnly: true,
+      );
+      const TextInputUpdateConfig().run(testTextEditing);
+      expect(input.getAttribute('enterkeyhint'), 'next');
+
+      input.blur();
+      expect(strategy.domElement, isNull);
+      createTextFieldSemantics(value: '', isFocused: true);
+      expect(strategy.domElement, same(input));
+      expect(input.getAttribute('enterkeyhint'), 'next');
+      expect(input.getAttribute('readonly'), 'readonly');
+
+      testTextEditing.acceptCommand(const TextInputClearClient(), () {});
+    });
+
+    test('Takes a new configuration while the field that lost focus is detached', () {
+      final obscured = InputConfiguration(viewId: kImplicitViewId, obscureText: true);
+      testTextEditing.acceptCommand(
+        TextInputSetClient(clientId: 123, configuration: obscured),
+        () {},
+      );
+      testTextEditing.acceptCommand(const TextInputShow(), () {});
+      final SemanticsObject node = createTextFieldSemantics(
+        value: '',
+        isFocused: true,
+        isObscured: true,
+      );
+      final DomHTMLElement input = (node.semanticRole! as SemanticTextField).editableElement;
+
+      // A button that reveals the text takes the browser's focus, and only then
+      // does the framework send the new configuration.
+      input.blur();
+      expect(strategy.domElement, isNull);
+      testTextEditing.configuration = InputConfiguration(
+        viewId: kImplicitViewId,
+        inputAction: 'TextInputAction.next',
+      );
+      const TextInputUpdateConfig().run(testTextEditing);
+
+      // The field is edited again, as configured last.
+      createTextFieldSemantics(value: '', isFocused: true);
+      expect(strategy.domElement, same(input));
+      expect((input as DomHTMLInputElement).type, 'text');
+      expect(input.getAttribute('enterkeyhint'), 'next');
+
+      testTextEditing.acceptCommand(const TextInputClearClient(), () {});
+    });
+
     test('Does not attach a focused field after the connection is closed', () {
       testTextEditing.acceptCommand(
         TextInputSetClient(clientId: 123, configuration: singlelineConfig),
@@ -1243,6 +1303,29 @@ void testMain() {
       expect(formElement.isConnected, isTrue);
       expect(textField.editableElement.getAttribute('form'), isNull);
       expect(formElement.contains(form.elements['field1']), isTrue);
+    });
+
+    test('keeps the autofill group over a configuration sent to a detached field', () {
+      final (form: EngineAutofillForm form, textField: SemanticTextField textField) =
+          activateGroup();
+      final DomHTMLFormElement formElement = form.formElement!;
+      textField.editableElement.blur();
+      expect(strategy.domElement, isNull);
+
+      // A `TextInput.updateConfig` message lists no other fields.
+      final focusedMap =
+          _autofillFields(<String>['username'], <String>['field1']).single['autofill']!
+              as Map<String, Object?>;
+      testTextEditing.configuration = InputConfiguration(
+        viewId: kImplicitViewId,
+        autofill: AutofillInfo.fromFrameworkMessage(focusedMap),
+        autofillGroup: EngineAutofillForm.fromFrameworkMessage(kImplicitViewId, focusedMap, null),
+      );
+      const TextInputUpdateConfig().run(testTextEditing);
+
+      createTextFieldSemantics(value: '', isFocused: true);
+      expect(strategy.inputConfiguration.autofillGroup!.formElement, same(formElement));
+      expect(textField.editableElement.getAttribute('form'), form.formDomId);
     });
 
     // Focus A, autofill A, focus B, autofill a different credential, focus A
