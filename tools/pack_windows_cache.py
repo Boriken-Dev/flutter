@@ -239,9 +239,7 @@ def main():
             if not (sdk / "bin" / "cache" / need).exists():
                 sys.exit(f"pack: bin/cache has no {need}")
         info = flutter_json(flutter, env)
-        print(f"pack: flutter {info.get('frameworkVersion')} engine {info.get('engineContentHash')} dart {info.get('dartSdkVersion')}", flush=True)
-        if info.get("engineContentHash") != a.engine:
-            sys.exit(f"pack: the SDK reports engine {info.get('engineContentHash')}, not {a.engine}")
+        print(f"pack: flutter {info.get('frameworkVersion')} engine sources {info.get('engineContentHash')} dart {info.get('dartSdkVersion')}", flush=True)
         (out / "version.txt").write_text(info["frameworkVersion"], encoding="utf-8", newline="\n")
 
         # A sample app built with the storage address dead: a fetch from outside would fail it.

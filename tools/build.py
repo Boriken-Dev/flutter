@@ -121,10 +121,14 @@ def main():
         except ValueError:
             sys.exit(f"build: flutter --version in {tag}:\n{ver.stdout[-800:]}{ver.stderr[-800:]}")
         size = out(["docker", "image", "inspect", tag, "--format", "{{.Size}}"])
-        print(f"build: flutter {info.get('frameworkVersion')} engine {info.get('engineContentHash')} "
+        print(f"build: flutter {info.get('frameworkVersion')} engine sources {info.get('engineContentHash')} "
               f"dart {info.get('dartSdkVersion')} size {size} bytes", flush=True)
-        if info.get("engineContentHash") != a.engine:
-            sys.exit(f"build: the image reports engine {info.get('engineContentHash')}, not {a.engine}")
+        # `flutter --version` works its engine hash out of the engine's sources, so on a branch with a web engine of its own it names the
+        # engine that one was made from. What the tool downloaded is in engine.stamp.
+        cat = "Get-Content -Raw $env:FLUTTER_ROOT\\bin\\cache\\engine.stamp" if win else 'cat "$FLUTTER_ROOT/bin/cache/engine.stamp"'
+        stamp = out(["docker", "run", *runflags, tag, *shell(cat)])
+        if stamp != a.engine:
+            sys.exit(f"build: the image holds engine {stamp or 'nothing'}, not {a.engine}")
         (outdir / "version.txt").write_text(info["frameworkVersion"], encoding="utf-8", newline="\n")
         (outdir / "size.txt").write_text(size, encoding="utf-8", newline="\n")
 
