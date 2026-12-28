@@ -1,6 +1,7 @@
 // Copyright 2013 The Flutter Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:meta/meta.dart';
@@ -61,6 +62,15 @@ class SemanticScrollable extends SemanticRole {
 
   /// The scroll extent at the end of what the DOM content spans.
   double _contentEnd = 0.0;
+
+  /// How far past the present position the content of an endless list reaches,
+  /// in viewports.
+  static const int _endlessViewports = 4;
+
+  /// The longest content given its full size. Browsers cut an element off at
+  /// some millions of pixels, Firefox at about 17.9, which would move the far
+  /// end of a list that counts from it.
+  static const double _largestContent = 1e7;
 
   /// Turns a scroll position into the DOM's scroll offset, and back.
   double _mirrored(double offset) => (_startsAtRight ?? false) ? _contentEnd - offset : offset;
@@ -322,11 +332,24 @@ class SemanticScrollable extends SemanticRole {
     final double? scrollExtentMin = semanticsObject.scrollExtentMin;
     assert(scrollExtentMax != null);
     assert(scrollExtentMin != null);
-    _contentEnd = scrollExtentMax!;
-    final double scrollExtentTotal =
-        scrollExtentMax -
-        scrollExtentMin! +
-        (semanticsObject.isVerticalScrollContainer ? rect.height : rect.width);
+    final double viewportExtent = semanticsObject.isVerticalScrollContainer
+        ? rect.height
+        : rect.width;
+    // The browser ignores an infinite size and cuts a huge one, so a list with
+    // no end, or a very long one, is given a size that reaches ahead of where it
+    // is. One with no start begins where it is.
+    final double position = semanticsObject.scrollPosition ?? 0.0;
+    _contentEnd = scrollExtentMax! <= _largestContent
+        ? scrollExtentMax
+        : math.min(scrollExtentMax, position + _endlessViewports * viewportExtent);
+    final double contentStart = scrollExtentMin!.isFinite
+        ? scrollExtentMin
+        : math.min(position, 0.0);
+    // With no start to count from, a position below zero has no offset in the
+    // DOM: the content gets no size, so that the browser does not scroll it.
+    final double scrollExtentTotal = !scrollExtentMin.isFinite && position < 0
+        ? 0.0
+        : _contentEnd - contentStart + viewportExtent;
     // Place the _scrollOverflowElement at the beginning of the content
     // and size it based on the total scroll extent so the browser
     // knows how much scrollable content there is.

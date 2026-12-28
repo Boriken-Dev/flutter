@@ -150,11 +150,12 @@ Future<void> testMain() async {
     required bool startsAtRight,
     ui.TextDirection? textDirection,
     int visible = 20,
+    double? extentMax,
     bool reverseHitTestOrder = true,
   }) {
     const viewportExtent = 400.0;
     const columnExtent = 40.0;
-    const double scrollExtentMax = 20 * columnExtent - viewportExtent;
+    final double scrollExtentMax = extentMax ?? 20 * columnExtent - viewportExtent;
     return tester.updateNode(
       id: 0,
       flags: const ui.SemanticsFlags(hasImplicitScrolling: true),
@@ -308,6 +309,105 @@ Future<void> testMain() async {
     tester.apply();
 
     expect(tester.getSemanticsObject(0).element.scrollLeft, 100);
+  });
+
+  // A browser cuts an element off at some millions of pixels.
+  test('scrolls a right-to-left list longer than the browser can show', () async {
+    semantics()
+      ..debugOverrideTimestampFunction(() => _testTime)
+      ..semanticsEnabled = true;
+    addTearDown(() {
+      semantics().semanticsEnabled = false;
+    });
+
+    final tester = SemanticsTester(owner());
+    columns(tester, 0, startsAtRight: true, extentMax: 2e8);
+    tester.apply();
+    final DomElement list = tester.getSemanticsObject(0).element;
+    expect(await offsetAfterScroll(list, left: list.scrollLeft - 50), 50);
+  });
+
+  // As a looping wheel above its first item: it has no first and no last
+  // scroll extent, and a position below zero.
+  test('gives no size to an endless scrollable above its zero', () {
+    semantics()
+      ..debugOverrideTimestampFunction(() => _testTime)
+      ..semanticsEnabled = true;
+    addTearDown(() {
+      semantics().semanticsEnabled = false;
+    });
+
+    final tester = SemanticsTester(owner());
+    const viewportExtent = 400.0;
+    const rowExtent = 40.0;
+    const scrollOffset = -1200.0;
+
+    tester.updateNode(
+      id: 0,
+      flags: const ui.SemanticsFlags(hasImplicitScrolling: true),
+      hasScrollUp: true,
+      hasScrollDown: true,
+      scrollExtentMin: double.negativeInfinity,
+      scrollExtentMax: double.infinity,
+      scrollPosition: scrollOffset,
+      rect: const ui.Rect.fromLTRB(0, 0, viewportExtent, viewportExtent),
+      children: <SemanticsNodeUpdate>[
+        for (var i = 0; i < 10; i++)
+          tester.updateNode(
+            id: i + 1,
+            hasTap: true,
+            rect: const ui.Rect.fromLTRB(0, 0, viewportExtent, rowExtent),
+            transform: Matrix4.translationValues(0, rowExtent * i, 0).toFloat64(),
+          ),
+      ],
+    );
+    tester.apply();
+
+    // With nothing to scroll the browser does not send a position, which
+    // would take the list from where it is to near zero.
+    final DomElement list = tester.getSemanticsObject(0).element;
+    list.scrollTop = 50;
+    expect(list.scrollTop, 0);
+  });
+
+  // A list with no item count has no last scroll extent.
+  test('keeps the position of an endless scrollable through a browser scroll', () async {
+    semantics()
+      ..debugOverrideTimestampFunction(() => _testTime)
+      ..semanticsEnabled = true;
+    addTearDown(() {
+      semantics().semanticsEnabled = false;
+    });
+
+    final tester = SemanticsTester(owner());
+    const viewportExtent = 400.0;
+    const rowExtent = 40.0;
+    const scrollOffset = 1000.0;
+
+    tester.updateNode(
+      id: 0,
+      flags: const ui.SemanticsFlags(hasImplicitScrolling: true),
+      hasScrollUp: true,
+      hasScrollDown: true,
+      scrollExtentMin: 0,
+      scrollExtentMax: double.infinity,
+      scrollPosition: scrollOffset,
+      rect: const ui.Rect.fromLTRB(0, 0, viewportExtent, viewportExtent),
+      children: <SemanticsNodeUpdate>[
+        for (var i = 25; i < 35; i++)
+          tester.updateNode(
+            id: i + 1,
+            hasTap: true,
+            rect: const ui.Rect.fromLTRB(0, 0, viewportExtent, rowExtent),
+            transform: Matrix4.translationValues(0, rowExtent * i - scrollOffset, 0).toFloat64(),
+          ),
+      ],
+    );
+    tester.apply();
+
+    final SemanticsObject list = tester.getSemanticsObject(0);
+    expect(list.element.scrollTop, scrollOffset);
+    expect(await offsetAfterScroll(list.element, top: scrollOffset + 50), scrollOffset + 50);
   });
 
   // Regression test for https://github.com/flutter/flutter/issues/195469.
