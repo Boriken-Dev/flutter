@@ -5,11 +5,13 @@ A scanner-clean mirror of flutter/flutter's `stable` branch with its release tag
 Every blob a malware, secret or archive scanner may refuse was removed from every
 commit (`git filter-repo --strip-blobs-with-ids`); the rest of the history is upstream's.
 
-- upstream `stable` commit: `ae9b586f34a8443573f82ef57c3bf914a908cbf7`
-- mirror `stable` commit: `8cc974b50b4e166e26aeda422bfaf3ed1790a3bb`
-- mirror `master` commit: `8af4a3e4098b3cbcf769ce56f649f981c5d2e07c`
-- tags: 705
-- blobs scanned in the result: 368345
+- upstream `stable` commit: `fd84ba6db81a704a5cc59ea539c3ecc244c930b3`
+- mirror `stable` commit: `3461f3e559f7c88fe207b0d7fba4a5ebeb799ce9` (the pushed `stable` head is this commit plus one:
+  `.github/workflows/flutter-images.yml`, the dispatcher of the `images` branch's container image build;
+  it is no upstream commit, and `flutter --version` on `stable` counts it)
+- mirror `master` commit: `1077695f12f3a39099a8053b1d52953fcc6e7139`
+- tags: 711
+- blobs scanned in the result: 373260
 - blobs removed: 52
 
 A removed blob is absent from all commits that held it, under whatever path. The
@@ -23,8 +25,8 @@ writes `bin/internal/engine.version` (which the tool prefers when tracked) into 
 commit that has `engine/` and lacks the file, holding the hash of that commit's
 original upstream tree. No environment variable is needed.
 
-- engine for this master: `67b01ec26a669ac333607019f4b8dac73593fe00` (artifacts published: yes)
-- hash of the mirror's own tree, not published and not used: `9cd4318e07cda48b1cf7f311f5ed22598c6d2a54`
+- engine for this master: `2ebd4b405dc519510035df3b98733332c7dd824d` (artifacts published: yes)
+- hash of the mirror's own tree, not published and not used: `9904df8c7a61ad2b8b86c56970fe0e93a41b437c`
 - `stable` and the tags carry upstream's `engine.version`, unchanged.
 
 ## der (certificate or key) (1)
