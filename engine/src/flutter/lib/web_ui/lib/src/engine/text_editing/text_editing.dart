@@ -227,27 +227,6 @@ void _styleAutofillElements(
   elementStyle.setProperty('caret-color', 'transparent');
 }
 
-void _ensureEditingElementInView(DomElement element, int viewId) {
-  final bool isAlreadyAppended = element.isConnected ?? false;
-  if (!isAlreadyAppended) {
-    // If the element is not already appended to a view, we don't need to move
-    // it anywhere.
-    return;
-  }
-
-  final FlutterViewManager viewManager = EnginePlatformDispatcher.instance.viewManager;
-  final EngineFlutterView? currentView = viewManager.findViewForElement(element);
-  if (currentView == null) {
-    // For some reason, the input element was in the DOM, but it wasn't part of
-    // any Flutter view. Should we throw?
-    return;
-  }
-
-  if (currentView.viewId != viewId) {
-    _insertEditingElementInView(element, viewId);
-  }
-}
-
 void _insertEditingElementInView(DomElement element, int viewId) {
   final FlutterViewManager viewManager = EnginePlatformDispatcher.instance.viewManager;
   final EngineFlutterView? view = viewManager[viewId];
@@ -410,9 +389,9 @@ class EngineAutofillForm {
     );
   }
 
-  EngineAutofillForm copyWith({bool? associateFocusedElementByAttribute}) {
+  EngineAutofillForm copyWith({int? viewId, bool? associateFocusedElementByAttribute}) {
     return EngineAutofillForm(
-      viewId: viewId,
+      viewId: viewId ?? this.viewId,
       items: items,
       formIdentifier: formIdentifier,
       focusedElementId: focusedElementId,
@@ -492,8 +471,9 @@ class EngineAutofillForm {
         existingForm._cancelPendingPark();
       } else {
         formElement = _createFormElementAndFields(focusedElement, focusedAutofill);
-        _insertEditingElementInView(formElement!, viewId);
       }
+      // A dormant form is still in the view of the field that left it there.
+      _insertEditingElementInView(formElement!, viewId);
     }
 
     if (associateFocusedElementByAttribute) {
@@ -2212,14 +2192,51 @@ abstract class DefaultTextEditingStrategy
       autofill.applyToDomElement(activeDomElement, focusedElement: true);
     } else {
       activeDomElement.setAttribute('autocomplete', 'off');
-      // When the new input configuration contains a different view ID, we need
-      // to move the input element to the new view.
-      _ensureEditingElementInView(activeDomElement, inputConfiguration.viewId);
     }
 
     final autocorrectValue = config.autocorrect ? 'on' : 'off';
     activeDomElement.setAttribute('autocorrect', autocorrectValue);
     config.textCapitalization.setAutocapitalizeAttribute(activeDomElement);
+
+    // An element not yet enabled is put in its view by [initializeTextEditing].
+    if (isEnabled) {
+      moveToView(config.viewId);
+    }
+  }
+
+  bool _isMovingToView = false;
+
+  /// Whether [moveToView] is moving the field just now.
+  bool get isMovingToView => _isMovingToView;
+
+  /// Takes the field being edited, with the autofill form around it, to the
+  /// view [viewId] when the field has moved there.
+  void moveToView(int viewId) {
+    final DomElement element = inputConfiguration.autofillGroup?.formElement ?? activeDomElement;
+    final EngineFlutterView? view = EnginePlatformDispatcher.instance.viewManager[viewId];
+    if (view == null || element.parentElement == null) {
+      return;
+    }
+    final DomElement host = view.dom.textEditingHost;
+    if (host.contains(element)) {
+      return;
+    }
+    // A field that left the page with its view lost the focus by that alone.
+    final bool hadFocus =
+        !(activeDomElement.isConnected ?? false) ||
+        activeDomElement.ownerDocument?.activeElement == activeDomElement;
+    // A move can blur the field, which is not the user leaving it.
+    _isMovingToView = true;
+    // Only within one document can a move keep the focus.
+    if (element.ownerDocument == host.ownerDocument) {
+      host.insertOrMoveBefore(element, null);
+    } else {
+      host.append(element);
+    }
+    if (hadFocus) {
+      moveFocusToActiveDomElement();
+    }
+    _isMovingToView = false;
   }
 
   @override
@@ -2505,6 +2522,9 @@ abstract class DefaultTextEditingStrategy
   }
 
   void handleBlur(DomEvent event) {
+    if (_isMovingToView) {
+      return;
+    }
     event as DomFocusEvent;
 
     final willGainFocusElement = event.relatedTarget as DomElement?;
@@ -3542,6 +3562,12 @@ class HybridTextEditing {
   /// not guaranteed to be applied by all strategies.
   bool isActiveTextEditingElement(DomElement? element) =>
       isEditing && element != null && element == strategy.domElement;
+
+  /// Whether the field being edited is on its way to another view.
+  ///
+  /// Asks [strategy] only while editing, as the first use of it settles which
+  /// one the application gets.
+  bool get isMovingField => isEditing && strategy.isMovingToView;
 
   InputConfiguration? configuration;
 

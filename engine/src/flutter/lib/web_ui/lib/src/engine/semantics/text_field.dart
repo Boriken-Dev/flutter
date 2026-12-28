@@ -202,7 +202,11 @@ class SemanticsTextEditingStrategy extends DefaultTextEditingStrategy {
     inputConfiguration = autofillGroup == null
         ? inputConfig
         : inputConfig.copyWith(
-            autofillGroup: autofillGroup.copyWith(associateFocusedElementByAttribute: true),
+            // The configuration can name a view that the field has left.
+            autofillGroup: autofillGroup.copyWith(
+              viewId: activeTextField?.viewId,
+              associateFocusedElementByAttribute: true,
+            ),
           );
     applyConfiguration(inputConfiguration);
 
@@ -226,6 +230,11 @@ class SemanticsTextEditingStrategy extends DefaultTextEditingStrategy {
     }
     activeDomElement.focusWithoutScroll();
   }
+
+  /// Does nothing: the element is the semantics tree's, which puts it in the
+  /// view of its node, and [activate] puts the autofill form there.
+  @override
+  void moveToView(int viewId) {}
 
   @override
   void initializeElementPlacement() {

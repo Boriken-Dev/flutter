@@ -412,6 +412,34 @@ void testMain() {
       strategy.disable();
     });
 
+    test('Leaves its element to the semantics tree when the field changes views', () {
+      final DomElement host = createDomElement('div');
+      domDocument.body!.append(host);
+      final view = EngineFlutterView(EnginePlatformDispatcher.instance, host);
+      EnginePlatformDispatcher.instance.viewManager.registerView(view);
+
+      testTextEditing.acceptCommand(
+        TextInputSetClient(clientId: 123, configuration: singlelineConfig),
+        () {},
+      );
+      testTextEditing.acceptCommand(const TextInputShow(), () {});
+      final SemanticsObject node = createTextFieldSemantics(value: '', isFocused: true);
+      final DomHTMLElement input = (node.semanticRole! as SemanticTextField).editableElement;
+      final DomElement? parent = input.parentElement;
+
+      // The framework names the new view before it rebuilds the semantics trees.
+      testTextEditing.configuration = InputConfiguration(viewId: view.viewId);
+      const TextInputUpdateConfig().run(testTextEditing);
+
+      expect(strategy.domElement, same(input));
+      expect(input.parentElement, parent);
+
+      testTextEditing.acceptCommand(const TextInputClearClient(), () {});
+      EnginePlatformDispatcher.instance.viewManager.unregisterView(view.viewId);
+      view.dispose();
+      host.remove();
+    });
+
     test('Gives up focus after DOM blur', () {
       expect(owner().semanticsHost.ownerDocument?.activeElement, domDocument.body);
 
@@ -1038,6 +1066,36 @@ void testMain() {
         textField: semanticsObject.semanticRole! as SemanticTextField,
       );
     }
+
+    test('wakes the form in the view of the field, not in one that has closed', () {
+      final DomElement host = createDomElement('div');
+      domDocument.body!.append(host);
+      final view = EngineFlutterView(EnginePlatformDispatcher.instance, host);
+      EnginePlatformDispatcher.instance.viewManager.registerView(view);
+
+      // The field was configured while it was in a window that has closed since.
+      final focusedMap =
+          _autofillFields(<String>['username'], <String>['field1']).single['autofill']!
+              as Map<String, Object?>;
+      strategy.enable(
+        InputConfiguration(
+          viewId: view.viewId,
+          autofill: AutofillInfo.fromFrameworkMessage(focusedMap),
+          autofillGroup: EngineAutofillForm.fromFrameworkMessage(view.viewId, focusedMap, null),
+        ),
+        onChange: (_, _) {},
+        onAction: (_) {},
+      );
+      EnginePlatformDispatcher.instance.viewManager.unregisterView(view.viewId);
+      view.dispose();
+      host.remove();
+
+      final SemanticsObject node = createTextFieldSemantics(value: '', isFocused: true);
+
+      expect(strategy.domElement, (node.semanticRole! as SemanticTextField).editableElement);
+      final DomElement form = strategy.inputConfiguration.autofillGroup!.formElement!;
+      expect(flutterView.dom.textEditingHost.contains(form), isTrue);
+    });
 
     test('builds the form and links the focused field by attribute', () {
       final (form: EngineAutofillForm form, textField: SemanticTextField textField) =

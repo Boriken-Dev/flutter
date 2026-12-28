@@ -1357,6 +1357,116 @@ Future<void> testMain() async {
     });
   });
 
+  // These drive the `textEditing` singleton, which is what a strategy reports to.
+  group('A field that moves while it is edited', () {
+    void sendFrameworkMessage(String method, [Object? arguments]) {
+      textEditing.channel.handleTextInput(
+        codec.encodeMethodCall(MethodCall(method, arguments)),
+        (ByteData? data) {},
+      );
+    }
+
+    for (final (bool autofill, bool ownDocument, bool closed) in <(bool, bool, bool)>[
+      for (final autofill in <bool>[true, false])
+        for (final ownDocument in <bool>[false, true])
+          // Without autofill Chrome reports the closing of a view as a blur,
+          // which ends the connection: there is no field left to move.
+          for (final closed in <bool>[false, if (autofill) true]) (autofill, ownDocument, closed),
+    ]) {
+      final what = autofill ? 'takes the field and its autofill form' : 'takes the field';
+      final where = ownDocument ? 'a view in another document' : 'another view';
+      final when = closed ? ' after the old one has closed' : '';
+
+      test('$what to $where$when', () async {
+        final EnginePlatformDispatcher dispatcher = EnginePlatformDispatcher.instance;
+        final DomElement host1 = createDomElement('div');
+        domDocument.body!.append(host1);
+        final view1 = EngineFlutterView(dispatcher, host1);
+        dispatcher.viewManager.registerView(view1);
+
+        // The page of a second window is another document, as an iframe's is.
+        final DomHTMLIFrameElement frame = createDomHTMLIFrameElement();
+        final DomElement host2 = createDomElement('div');
+        if (ownDocument) {
+          domDocument.body!.append(frame);
+          (frame.contentWindow.document as DomHTMLDocument).body!.append(host2);
+        } else {
+          domDocument.body!.append(host2);
+        }
+        final view2 = EngineFlutterView(dispatcher, host2);
+        dispatcher.viewManager.registerView(view2);
+        final spy = PlatformMessagesSpy()..setUp();
+
+        Map<String, dynamic> configIn(EngineFlutterView view) => createFlutterConfig(
+          'text',
+          viewId: view.viewId,
+          autofillEnabled: autofill,
+          autofillHint: 'username',
+          autofillHintsForFields: <String>['username', 'password'],
+        );
+        sendFrameworkMessage('TextInput.setClient', <dynamic>[123, configIn(view1)]);
+        sendFrameworkMessage('TextInput.show');
+        final MethodCall place = configureSetSizeAndTransformMethodCall(
+          10,
+          10,
+          Matrix4.identity().storage.toList(),
+        );
+        sendFrameworkMessage(place.method, place.arguments);
+        final DomElement input = textEditing.strategy.domElement!;
+        final DomElement? form = textEditing.configuration!.autofillGroup?.formElement;
+        expect(form, autofill ? isNotNull : isNull);
+        expect(view1.dom.textEditingHost.contains(input), isTrue);
+        expect(input.ownerDocument!.activeElement, input);
+
+        if (closed) {
+          dispatcher.viewManager.unregisterView(view1.viewId);
+          view1.dispose();
+          host1.remove();
+        }
+        final focusedViews = <int>[];
+        dispatcher.onViewFocusChange = (ui.ViewFocusEvent event) {
+          if (event.state == ui.ViewFocusState.focused) {
+            focusedViews.add(event.viewId);
+          }
+        };
+
+        // The framework says that the field is in the other view now.
+        sendFrameworkMessage('TextInput.updateConfig', configIn(view2));
+        await Future<void>.delayed(kTransientBlurSettleDelay * 2);
+        dispatcher.onViewFocusChange = null;
+
+        expect(textEditing.strategy.domElement, same(input));
+        expect(view2.dom.textEditingHost.contains(input), isTrue);
+        if (form != null) {
+          expect(view2.dom.textEditingHost.contains(form), isTrue);
+        }
+        if (!closed) {
+          expect(view1.dom.textEditingHost.children, isEmpty);
+        }
+        expect(input.ownerDocument!.activeElement, input);
+        expect(connectionClosedMessages(spy), isEmpty);
+        // The framework takes a view's focus as the user's move to that view,
+        // and would take the focus off the field before it has arrived.
+        expect(focusedViews, isEmpty);
+
+        // Cleanup.
+        spy.tearDown();
+        sendFrameworkMessage('TextInput.hide');
+        sendFrameworkMessage('TextInput.clearClient');
+        cleanForms();
+        if (!closed) {
+          dispatcher.viewManager.unregisterView(view1.viewId);
+          view1.dispose();
+          host1.remove();
+        }
+        dispatcher.viewManager.unregisterView(view2.viewId);
+        view2.dispose();
+        host2.remove();
+        frame.remove();
+      });
+    }
+  });
+
   group('$HybridTextEditing', () {
     HybridTextEditing? textEditing;
     final spy = PlatformMessagesSpy();
@@ -3804,6 +3914,60 @@ Future<void> testMain() async {
       dispatcher.viewManager.unregisterView(view.viewId);
       view.dispose();
       host.remove();
+    });
+
+    test('moves a dormant autofill form to the view of the field that reuses it', () async {
+      final DomElement host1 = createDomElement('div');
+      domDocument.body!.append(host1);
+      final view1 = EngineFlutterView(dispatcher, host1);
+      dispatcher.viewManager.registerView(view1);
+
+      final DomElement host2 = createDomElement('div');
+      domDocument.body!.append(host2);
+      final view2 = EngineFlutterView(dispatcher, host2);
+      dispatcher.viewManager.registerView(view2);
+
+      textEditing = HybridTextEditing();
+
+      // The same fields, first in one view and then in the other.
+      void showIn(int clientId, EngineFlutterView view) {
+        final Map<String, dynamic> config = createFlutterConfig(
+          'text',
+          viewId: view.viewId,
+          autofillHint: 'username',
+          autofillHintsForFields: <String>['username', 'password'],
+        );
+        sendFrameworkMessage(
+          codec.encodeMethodCall(MethodCall('TextInput.setClient', <dynamic>[clientId, config])),
+        );
+        sendFrameworkMessage(codec.encodeMethodCall(const MethodCall('TextInput.show')));
+        sendFrameworkMessage(
+          codec.encodeMethodCall(
+            configureSetSizeAndTransformMethodCall(10, 10, Matrix4.identity().storage.toList()),
+          ),
+        );
+      }
+
+      showIn(123, view1);
+      final DomElement form = textEditing!.configuration!.autofillGroup!.formElement!;
+      expect(view1.dom.textEditingHost.contains(form), isTrue);
+      hideKeyboard();
+
+      showIn(124, view2);
+      final DomElement input = textEditing!.strategy.domElement!;
+      expect(textEditing!.configuration!.autofillGroup!.formElement, same(form));
+      expect(view2.dom.textEditingHost.contains(form), isTrue);
+      expect(view2.dom.textEditingHost.contains(input), isTrue);
+
+      // Cleanup.
+      hideKeyboard();
+      cleanForms();
+      dispatcher.viewManager.unregisterView(view1.viewId);
+      view1.dispose();
+      dispatcher.viewManager.unregisterView(view2.viewId);
+      view2.dispose();
+      host1.remove();
+      host2.remove();
     });
 
     test('moves autofill form to the correct view', () async {

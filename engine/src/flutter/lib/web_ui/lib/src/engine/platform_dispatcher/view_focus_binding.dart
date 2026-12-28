@@ -171,6 +171,11 @@ final class ViewFocusBinding {
   }
 
   void _handleFocusChange(DomElement? focusedElement) {
+    // The focus a move takes and gives back is not the user's going to a view.
+    // The framework would follow it, off a field that has not arrived there.
+    if (textEditing.isMovingField) {
+      return;
+    }
     final int? viewId = _viewId(focusedElement);
     if (viewId == _lastViewId) {
       return;
