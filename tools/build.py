@@ -126,7 +126,8 @@ def main():
         # `flutter --version` works its engine hash out of the engine's sources, so on a branch with a web engine of its own it names the
         # engine that one was made from. What the tool downloaded is in engine.stamp.
         cat = "Get-Content -Raw $env:FLUTTER_ROOT\\bin\\cache\\engine.stamp" if win else 'cat "$FLUTTER_ROOT/bin/cache/engine.stamp"'
-        stamp = out(["docker", "run", *runflags, tag, *shell(cat)])
+        # The container's own start-up may print lines before it.
+        stamp = (out(["docker", "run", *runflags, tag, *shell(cat)]).split() or [""])[-1]
         if stamp != a.engine:
             sys.exit(f"build: the image holds engine {stamp or 'nothing'}, not {a.engine}")
         (outdir / "version.txt").write_text(info["frameworkVersion"], encoding="utf-8", newline="\n")

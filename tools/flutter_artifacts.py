@@ -1,11 +1,11 @@
 """Mirror the engine artifacts of one Flutter engine as release assets of Boriken-Dev/flutter.
 
 Usage:
-    $AGENTS_PYTHON -I ~/.agents/tools/flutter_artifacts.py list     ENGINE [--rev REV] [--platforms P,...]
-    $AGENTS_PYTHON -I ~/.agents/tools/flutter_artifacts.py publish  ENGINE [--rev REV] [--platforms P,...]
+    python3 tools/flutter_artifacts.py list     ENGINE [--rev REV] [--platforms P,...]
+    python3 tools/flutter_artifacts.py publish  ENGINE [--rev REV] [--platforms P,...]
         [--target OWNER/REPO] [--work DIR] [--keep] [--dry-run]
-    $AGENTS_PYTHON -I ~/.agents/tools/flutter_artifacts.py fetch-tree DIR ENGINE... [--target OWNER/REPO]
-    $AGENTS_PYTHON -I ~/.agents/tools/flutter_artifacts.py serve ENGINE... [--port N] [--bind ADDR] [--dir DIR]
+    python3 tools/flutter_artifacts.py fetch-tree DIR ENGINE... [--target OWNER/REPO]
+    python3 tools/flutter_artifacts.py serve ENGINE... [--port N] [--bind ADDR] [--dir DIR]
         [--target OWNER/REPO] [--log FILE] [--offline]
 
 ENGINE is the 40-hex engine hash (the mirror's bin/internal/engine.version). REV is the
@@ -27,7 +27,7 @@ missing and uploads each artifact as one flat asset (`/` of the path becomes `__
 `MANIFEST.txt` asset: `path<TAB>sha256<TAB>size<TAB>asset`, paths relative to the storage base URL.
 An asset already on the release with the manifest's SHA-256 is neither downloaded again (its size
 on Google matches) nor uploaded again, so reruns are cheap and a second platform list adds to the
-first. Downloads go to WORK (default ~/.agents/scratch/flutter_artifacts/<engine>) and are
+first. Downloads go to WORK (default ~/.cache/flutter_artifacts/work/<engine>) and are
 deleted afterwards unless --keep. The artifacts are Google's, unchanged (BSD-licensed Flutter
 engine builds); nothing is committed to a branch. Needs gh (logged in).
 
@@ -220,7 +220,7 @@ Asset names are the path with `/` as `__`, so a consumer rebuilds the tree with
 def cmd_publish(a):
     rev, paths = listing(a)
     tag = f"engine-{a.engine}"
-    work = Path(a.work or Path.home() / ".agents" / "scratch" / "flutter_artifacts" / a.engine)
+    work = Path(a.work or Path.home() / ".cache" / "flutter_artifacts" / "work" / a.engine)
     if a.dry_run:
         print(f"would publish {len(paths)} artifacts to {a.target} release {tag}")
         for p in paths:
