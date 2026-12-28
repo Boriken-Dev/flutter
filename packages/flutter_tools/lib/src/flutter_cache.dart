@@ -186,8 +186,12 @@ class FlutterWebSdk extends CachedArtifact {
   @override
   Directory get location => cache.getWebSdkDirectory();
 
+  // The address in bin/internal/flutter_web_sdk.version, of a web SDK built with this repository's own patches of
+  // the web engine. Everything else is the engine's.
+  String? get _patched => super.version;
+
   @override
-  String? get version => cache.engineRevision;
+  String? get version => _patched ?? cache.engineRevision;
 
   @override
   Future<void> updateInner(
@@ -196,7 +200,8 @@ class FlutterWebSdk extends CachedArtifact {
     OperatingSystemUtils operatingSystemUtils,
   ) async {
     final Uri url = Uri.parse(
-      '${cache.storageBaseUrl}/flutter_infra_release/flutter/$version/flutter-web-sdk.zip',
+      _patched ??
+          '${cache.storageBaseUrl}/flutter_infra_release/flutter/$version/flutter-web-sdk.zip',
     );
     ErrorHandlingFileSystem.deleteIfExists(location, recursive: true);
     await artifactUpdater.downloadZipArchive(displayName, url, location);

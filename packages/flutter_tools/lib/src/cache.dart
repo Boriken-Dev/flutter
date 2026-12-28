@@ -251,7 +251,12 @@ class Cache {
       tempStorage: getDownloadDir(),
       platform: _platform,
       httpClient: HttpClient(),
-      allowedBaseUrls: <String>[storageBaseUrl, realmlessStorageBaseUrl, cipdBaseUrl],
+      allowedBaseUrls: <String>[
+        storageBaseUrl,
+        realmlessStorageBaseUrl,
+        cipdBaseUrl,
+        'https://github.com/Boriken-Dev/flutter/releases/download/',
+      ],
       stdio: _stdio,
     );
   }

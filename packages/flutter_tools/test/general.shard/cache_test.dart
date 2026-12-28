@@ -1698,6 +1698,41 @@ void main() {
     expect(webCacheDirectory.childFile('bar'), isNot(exists));
   });
 
+  test(
+    'FlutterWebSdk is the one named in bin/internal, whatever the engine and its storage',
+    () async {
+      const address =
+          'https://github.com/Boriken-Dev/flutter/releases/download/web-sdk-1/flutter-web-sdk.zip';
+      final fileSystem = MemoryFileSystem.test();
+      fileSystem.file('bin/internal/flutter_web_sdk.version')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('$address\n');
+      fileSystem.file('bin/cache/engine.stamp')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('hijklmnop');
+      final cache = Cache.test(
+        processManager: FakeProcessManager.any(),
+        fileSystem: fileSystem,
+        platform: FakePlatform(
+          environment: <String, String>{
+            'FLUTTER_STORAGE_BASE_URL': 'https://flutter.storage.com/override',
+          },
+        ),
+      );
+      final artifactUpdater = FakeArtifactUpdater();
+      final downloads = <String>[];
+      artifactUpdater.onDownloadZipArchive = (String message, Uri uri, Directory location) {
+        downloads.add(uri.toString());
+        location.createSync(recursive: true);
+      };
+      final webSdk = FlutterWebSdk(cache);
+
+      expect(webSdk.version, address);
+      await webSdk.updateInner(artifactUpdater, fileSystem, FakeOperatingSystemUtils());
+      expect(downloads, <String>[address]);
+    },
+  );
+
   test('FlutterWebSdk CanvasKit URL can be overridden via FLUTTER_STORAGE_BASE_URL', () async {
     final fileSystem = MemoryFileSystem.test();
     final Directory internalDir = fileSystem.currentDirectory
