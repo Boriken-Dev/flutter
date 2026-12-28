@@ -80,6 +80,7 @@ class SemanticsTester {
     List<ui.StringAttribute>? decreasedValueAttributes,
     String? tooltip,
     ui.TextDirection? textDirection,
+    bool reverseHitTestOrder = false,
     Float64List? transform,
     Float64List? hitTestTransform,
     Int32List? additionalActions,
@@ -215,12 +216,16 @@ class SemanticsTester {
       decreasedValue: decreasedValue ?? '',
       decreasedValueAttributes: decreasedValueAttributes ?? const <ui.StringAttribute>[],
       tooltip: tooltip ?? '',
+      textDirection: textDirection,
       transform: transform != null ? toMatrix32(transform) : Matrix4.identity().storage,
       hitTestTransform: hitTestTransform != null
           ? toMatrix32(hitTestTransform)
           : Matrix4.identity().storage,
       childrenInTraversalOrder: childIds,
-      childrenInHitTestOrder: childIds,
+      // The framework's hit test order is the paint order reversed.
+      childrenInHitTestOrder: reverseHitTestOrder
+          ? Int32List.fromList(childIds.reversed.toList())
+          : childIds,
       additionalActions: additionalActions ?? Int32List(0),
       headingLevel: headingLevel ?? 0,
       linkUrl: linkUrl,

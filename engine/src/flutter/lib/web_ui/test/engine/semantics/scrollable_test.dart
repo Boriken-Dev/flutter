@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:test/bootstrap/browser.dart';
 import 'package:test/test.dart';
@@ -138,6 +139,175 @@ Future<void> testMain() async {
     expect(list.verticalScrollAdjustment, scrollOffset);
     // Row 29 (id 30) is painted at viewport y=160..200.
     expect(domDocument.elementFromPoint(200, 180), tester.getSemanticsObject(30).element);
+  });
+
+  // A list of 20 columns, 40px each, in a 400px viewport, as the framework
+  // describes it at [offset]. A list that starts at its right end offers the
+  // actions the other way around.
+  SemanticsNodeUpdate columns(
+    SemanticsTester tester,
+    double offset, {
+    required bool startsAtRight,
+    ui.TextDirection? textDirection,
+    int visible = 20,
+    bool reverseHitTestOrder = true,
+  }) {
+    const viewportExtent = 400.0;
+    const columnExtent = 40.0;
+    const double scrollExtentMax = 20 * columnExtent - viewportExtent;
+    return tester.updateNode(
+      id: 0,
+      flags: const ui.SemanticsFlags(hasImplicitScrolling: true),
+      hasScrollLeft: startsAtRight ? offset > 0 : offset < scrollExtentMax,
+      hasScrollRight: startsAtRight ? offset < scrollExtentMax : offset > 0,
+      scrollChildren: 20,
+      scrollIndex: 0,
+      scrollExtentMin: 0,
+      scrollExtentMax: scrollExtentMax,
+      scrollPosition: offset,
+      rect: const ui.Rect.fromLTRB(0, 0, viewportExtent, viewportExtent),
+      reverseHitTestOrder: reverseHitTestOrder,
+      children: <SemanticsNodeUpdate>[
+        // Column 7 is the first one on screen at offset 300.
+        for (var i = visible == 1 ? 7 : 0; i < (visible == 1 ? 8 : 20); i++)
+          tester.updateNode(
+            id: i + 1,
+            hasTap: true,
+            label: 'column $i',
+            textDirection: textDirection,
+            rect: const ui.Rect.fromLTRB(0, 0, columnExtent, viewportExtent),
+            transform: Matrix4.translationValues(
+              startsAtRight
+                  ? viewportExtent - columnExtent * (i + 1) + offset
+                  : columnExtent * i - offset,
+              0,
+              0,
+            ).toFloat64(),
+          ),
+      ],
+    );
+  }
+
+  // The offset that the browser's next scroll of the list sends to the framework.
+  Future<double> offsetAfterScroll(DomElement list, {double? left, double? top}) async {
+    final ui.SemanticsActionEventCallback? previous =
+        ui.PlatformDispatcher.instance.onSemanticsActionEvent;
+    final event = Completer<ui.SemanticsActionEvent>();
+    ui.PlatformDispatcher.instance.onSemanticsActionEvent = event.complete;
+    if (left != null) {
+      list.scrollLeft = left;
+    } else {
+      list.scrollTop = top!;
+    }
+    final offsets = const StandardMessageCodec().decodeMessage(
+      (await event.future).arguments! as ByteData,
+    ) as Float64List;
+    ui.PlatformDispatcher.instance.onSemanticsActionEvent = previous;
+    return offsets[left != null ? 0 : 1];
+  }
+
+  test('scrolls a horizontal scrollable that appears already scrolled', () async {
+    semantics()
+      ..debugOverrideTimestampFunction(() => _testTime)
+      ..semanticsEnabled = true;
+    addTearDown(() {
+      semantics().semanticsEnabled = false;
+    });
+
+    final tester = SemanticsTester(owner());
+    columns(tester, 300, startsAtRight: false, textDirection: ui.TextDirection.ltr);
+    tester.apply();
+
+    final SemanticsObject list = tester.getSemanticsObject(0);
+    expect(list.element.scrollLeft, 300);
+    expect(list.element.scrollTop, 0);
+    // Column 12 (id 13) is painted at viewport x=180..220.
+    expect(domDocument.elementFromPoint(190, 200), tester.getSemanticsObject(13).element);
+
+    expect(await offsetAfterScroll(list.element, left: 250), 250);
+  });
+
+  test('scrolls a scrollable that starts at its right end from that end', () async {
+    semantics()
+      ..debugOverrideTimestampFunction(() => _testTime)
+      ..semanticsEnabled = true;
+    addTearDown(() {
+      semantics().semanticsEnabled = false;
+    });
+
+    final tester = SemanticsTester(owner());
+    columns(tester, 0, startsAtRight: true);
+    tester.apply();
+    final SemanticsObject list = tester.getSemanticsObject(0);
+    // The start of the list is its right end.
+    expect(list.element.scrollLeft, 400);
+
+    // The browser scrolls towards the left, further into the list.
+    expect(await offsetAfterScroll(list.element, left: 100), 300);
+
+    // Between the ends the actions no longer tell which way the list runs.
+    columns(tester, 300, startsAtRight: true);
+    tester.apply();
+    expect(list.element.scrollLeft, 100);
+    // Column 12 (id 13) is painted at viewport x=180..220.
+    expect(domDocument.elementFromPoint(190, 200), tester.getSemanticsObject(13).element);
+  });
+
+  // Slivers are painted last to first, so the order of the hit test does not
+  // give the order of a list made of several.
+  for (final startsAtRight in <bool>[false, true]) {
+    final way = startsAtRight ? 'right to left' : 'left to right';
+
+    test('takes the way a $way list runs from the movement of its children', () async {
+      semantics()
+        ..debugOverrideTimestampFunction(() => _testTime)
+        ..semanticsEnabled = true;
+      addTearDown(() {
+        semantics().semanticsEnabled = false;
+      });
+
+      final tester = SemanticsTester(owner());
+      for (final offset in <double>[300, 350]) {
+        columns(tester, offset, startsAtRight: startsAtRight, reverseHitTestOrder: false);
+        tester.apply();
+      }
+      final DomElement list = tester.getSemanticsObject(0).element;
+      expect(list.scrollLeft, startsAtRight ? 50 : 350);
+      expect(await offsetAfterScroll(list, left: startsAtRight ? 0 : 400), 400);
+    });
+  }
+
+  // A reversed list of an application whose text runs left to right, built again
+  // while it is between its ends, as after a dialog closes.
+  test('takes the way a list runs from the order of its children between its ends', () {
+    semantics()
+      ..debugOverrideTimestampFunction(() => _testTime)
+      ..semanticsEnabled = true;
+    addTearDown(() {
+      semantics().semanticsEnabled = false;
+    });
+
+    final tester = SemanticsTester(owner());
+    columns(tester, 300, startsAtRight: true, textDirection: ui.TextDirection.ltr);
+    tester.apply();
+
+    expect(tester.getSemanticsObject(0).element.scrollLeft, 100);
+    expect(domDocument.elementFromPoint(190, 200), tester.getSemanticsObject(13).element);
+  });
+
+  test('takes the way a list of one child runs from its text', () {
+    semantics()
+      ..debugOverrideTimestampFunction(() => _testTime)
+      ..semanticsEnabled = true;
+    addTearDown(() {
+      semantics().semanticsEnabled = false;
+    });
+
+    final tester = SemanticsTester(owner());
+    columns(tester, 300, startsAtRight: true, textDirection: ui.TextDirection.rtl, visible: 1);
+    tester.apply();
+
+    expect(tester.getSemanticsObject(0).element.scrollLeft, 100);
   });
 
   // Regression test for https://github.com/flutter/flutter/issues/195469.

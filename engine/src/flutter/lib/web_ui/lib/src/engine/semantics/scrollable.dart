@@ -51,6 +51,104 @@ class SemanticScrollable extends SemanticRole {
   /// [element], used to determine if the content was scrolled.
   int _previousDomScrollPosition = 0;
 
+  /// Whether a horizontal list starts at its right end, as one that runs from
+  /// right to left does. Its DOM scroll position counts from the other end.
+  bool? _startsAtRight;
+
+  /// Where the list and its children were at the last update.
+  double? _lastPosition;
+  Map<int, double> _lastLefts = <int, double>{};
+
+  /// The scroll extent at the end of what the DOM content spans.
+  double _contentEnd = 0.0;
+
+  /// Turns a scroll position into the DOM's scroll offset, and back.
+  double _mirrored(double offset) => (_startsAtRight ?? false) ? _contentEnd - offset : offset;
+
+  void _updateDirection() {
+    if (!semanticsObject.isHorizontalScrollContainer) {
+      return;
+    }
+    final double position = semanticsObject.scrollPosition!;
+    final bool left = semanticsObject.hasAction(ui.SemanticsAction.scrollLeft);
+    final bool right = semanticsObject.hasAction(ui.SemanticsAction.scrollRight);
+    final bool atStart = position <= semanticsObject.scrollExtentMin!;
+    final bool atEnd = position >= semanticsObject.scrollExtentMax!;
+    _readDirectionFromMovement(position);
+    // At an end of a list the framework offers only the way out of it, named
+    // after the way the list runs.
+    if (left != right && (atStart || atEnd)) {
+      _startsAtRight = atStart ? right : left;
+    } else if (!atStart && !atEnd) {
+      // A list first seen between its ends is read from where its children
+      // are, or from its text when they do not tell.
+      _startsAtRight ??= _childrenRunRightToLeft() ?? _textRunsRightToLeft();
+    }
+  }
+
+  /// Reads the direction from which way the children went as the position
+  /// changed.
+  void _readDirectionFromMovement(double position) {
+    final Map<int, double> lefts = _childLefts();
+    final double moved = position - (_lastPosition ?? position);
+    var rightward = 0;
+    if (moved != 0) {
+      for (final MapEntry<int, double> child in lefts.entries) {
+        final double? last = _lastLefts[child.key];
+        // Only a child that went as far as the list did tells: others changed
+        // their place in it.
+        if (last != null && ((child.value - last).abs() - moved.abs()).abs() < 1) {
+          rightward += ((child.value - last).sign * moved.sign).toInt();
+        }
+      }
+    }
+    if (rightward != 0) {
+      _startsAtRight = rightward > 0;
+    }
+    _lastPosition = position;
+    _lastLefts = lefts;
+  }
+
+  /// The left edge of each child, by its id.
+  Map<int, double> _childLefts() {
+    final lefts = <int, double>{};
+    semanticsObject.visitDepthFirstInTraversalOrder((SemanticsObject node) {
+      // The visit starts with the list itself, and goes below its children.
+      if (node.parent == semanticsObject) {
+        lefts[node.id] = node.rect!.left + (node.transform?[12] ?? 0.0);
+      }
+      return true;
+    });
+    return lefts;
+  }
+
+  /// Whether later children lie to the left of earlier ones, or null when the
+  /// children do not tell.
+  bool? _childrenRunRightToLeft() {
+    final Int32List? order = semanticsObject.childrenInHitTestOrder;
+    if (order == null || order.length < 2) {
+      return null;
+    }
+    final Map<int, double> lefts = _childLefts();
+    // The hit test order is the paint order reversed, so each child comes
+    // before the one that precedes it in the list. The neighbors that agree
+    // outnumber the few that paint order puts apart, e.g. between two slivers.
+    var leftward = 0;
+    for (var i = 1; i < order.length; i++) {
+      leftward += (lefts[order[i]]! - lefts[order[i - 1]]!).sign.toInt();
+    }
+    return leftward == 0 ? null : leftward > 0;
+  }
+
+  bool _textRunsRightToLeft() {
+    ui.TextDirection? direction;
+    semanticsObject.visitDepthFirstInTraversalOrder((SemanticsObject node) {
+      direction = node.textDirection;
+      return direction == null;
+    });
+    return direction == ui.TextDirection.rtl;
+  }
+
   /// Responds to browser-detected "scroll" gestures.
   void _recomputeScrollPosition() {
     if (_domScrollPosition != _previousDomScrollPosition) {
@@ -74,7 +172,7 @@ class SemanticScrollable extends SemanticRole {
         offsets[1] = element.scrollTop;
       } else {
         assert(semanticsObject.isHorizontalScrollContainer);
-        offsets[0] = element.scrollLeft;
+        offsets[0] = _mirrored(element.scrollLeft);
         offsets[1] = 0.0;
       }
 
@@ -151,13 +249,18 @@ class SemanticScrollable extends SemanticRole {
 
     semanticsObject.owner.addOneTimePostUpdateCallback(() {
       if (_canScroll) {
-        // The browser cuts scrollTop to what the content spans, so the content
-        // gets its size first.
+        assert(semanticsObject.scrollPosition != null);
+        _updateDirection();
+        // The browser cuts the scroll offset to what the content spans, so the
+        // content gets its size first.
         _updateScrollableState();
-        final double? scrollPosition = semanticsObject.scrollPosition;
-        assert(scrollPosition != null);
-        if (scrollPosition != _domScrollPosition) {
-          element.scrollTop = scrollPosition!;
+        final double offset = _mirrored(semanticsObject.scrollPosition!);
+        if (offset != _domScrollPosition) {
+          if (semanticsObject.isVerticalScrollContainer) {
+            element.scrollTop = offset;
+          } else {
+            element.scrollLeft = offset;
+          }
           _previousDomScrollPosition = _domScrollPosition;
         }
       }
@@ -219,8 +322,9 @@ class SemanticScrollable extends SemanticRole {
     final double? scrollExtentMin = semanticsObject.scrollExtentMin;
     assert(scrollExtentMax != null);
     assert(scrollExtentMin != null);
+    _contentEnd = scrollExtentMax!;
     final double scrollExtentTotal =
-        scrollExtentMax! -
+        scrollExtentMax -
         scrollExtentMin! +
         (semanticsObject.isVerticalScrollContainer ? rect.height : rect.width);
     // Place the _scrollOverflowElement at the beginning of the content
